@@ -15,10 +15,7 @@ class CfgMods
 		dependencies[] = { "World" };
 		class defs
 		{
-			class worldScriptModule
-			{
-				files[] = { "iat_item_blacklist/tests/scripts/4_world" };
-			};
+			class worldScriptModule { files[] = { "iat_item_blacklist/tests/scripts/4_world" }; };
 		};
 	};
 };
