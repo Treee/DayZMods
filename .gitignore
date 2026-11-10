@@ -4,6 +4,7 @@ hemtt
 hemtt.exe
 *.biprivatekey
 releases
+__pycache__/
 
 # Ignore temp files
 .tmp
@@ -13,9 +14,11 @@ dayz-launch/profiles/*
 dayz-launch/missions/*
 dayz-launch/configs/*
 dayz-launch/tests/*
-__pycache__/
+dayz-launch/profiles/*
+dayz-launch/lib/
 
 # Ignore all generated rvmat content
 iat_facepaints/addons/facepaints/**/*.rvmat
+
 # Include templates
 !iat_facepaints/addons/facepaints/atemplates/*

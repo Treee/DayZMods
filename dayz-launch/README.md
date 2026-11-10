@@ -1,8 +1,9 @@
 # DayZ diagnostic launcher
 
-One Bash script starts the diagnostic server or client for a selected profile.
-Use **Git Bash on Windows**, with Steam running. These commands do not use
-PowerShell, build mods, or start the automated test harness.
+One Bash script starts the diagnostic server, client, or engine tests for a
+selected profile. Use **Git Bash on Windows**, with Steam running. Test
+verification also requires Python 3.
+Launch commands consume already-packed mods; they do not build them.
 
 From this folder:
 
@@ -16,8 +17,8 @@ Select `profiles/westernz` or `profiles/vanilla` the same way. If your shell nee
 an explicit interpreter, use `bash ./dayz.sh ...`. Close the client and server
 yourself before starting another setup; all three default to port 2302.
 
-Each startup clears only that role's old root-level logs immediately before
-launching. Starting a client leaves server logs intact. For optional manual
+Server/client startup clears only that role's old root-level logs immediately
+before launching. Starting a client leaves server logs intact. For optional manual
 cleanup, stop both processes and run:
 
 ```bash
@@ -30,8 +31,113 @@ settings, permissions, mission saves, and other profiles. A cleanup failure
 prevents startup. Check `server/launcher.log` or `client/launcher.log` for native
 launch output, and the same directory's script/RPT files for engine output.
 The printed process number is a Bash process identifier; Windows can report a
-different PID. A successful launcher command means the process was started, not
-that scripts compiled or a client connected.
+different PID. A successful server/client command means the process was started,
+not that scripts compiled or a client connected. Autotest instead waits for
+verification and retains each run's logs.
+
+## Autotests
+
+```bash
+./dayz.sh autotest profiles/item-blacklist
+./dayz.sh autotest profiles/lifecycle-proof
+```
+
+Item Blacklist runs every registered scenario from its loaded test addon. The
+lifecycle-proof profile separately runs four framework self-test scenarios.
+The shared runtime and probe source live beside the launcher in
+[dayz-test-harness](../dayz-test-harness/README.md).
+RAG builds the framework and its optional self-test addon; the launcher consumes
+the packed output. The harness folder contains only source and documentation.
+
+The profile selects `missions/test.chernarusplus`. That mission creates a fresh
+local survivor, initializes the handler required by vanilla OnUpdate, and starts
+the shared registry queue. Mods contribute registrations in their test addons;
+the launcher does not list individual cases. The lifecycle-proof profile passes
+`-iatLifecycleProof=1` to select its separate observer/queue instead. The mission
+omits unrelated effect-area/bunker-object spawning. Existing
+server missions retain their own startup and economy behavior.
+
+The profile's testing settings are:
+
+```bash
+AUTOTEST_MISSION='../../missions/test.chernarusplus'
+AUTOTEST_PROFILE='autotest'
+AUTOTEST_MODS=(
+  'Z:/DayZ/Modding_Packed/@IAT_TestHarness'
+)
+AUTOTEST_VERIFY='../../lib/verify_tests.py'
+AUTOTEST_TIMEOUT=90
+AUTOTEST_ARGS=(
+  -window -x=800 -y=600 -noPause -dologs -scriptDebug=true
+  -scrAllowFileWrite -noFilePatching -nosplash
+)
+```
+
+`AUTOTEST_MODS` load first, followed by the profile's ordered Workshop and local
+mods. Server/client launches ignore the test-only array. Every test-only mod
+must contain a packed PBO under Addons; missing output prevents startup. Paths
+resolve beside profile.conf. There is no native `-autotest` argument, suite
+selection JSON, or duplicate list of addons to pack.
+
+Each run gets a fresh `autotest/<UTC timestamp>.<unique suffix>/` directory:
+
+- Native script/RPT/error/crash logs and `launcher.log` with the resolved command.
+- `process-exit.txt` recording raw shell status, normalized status, and timeout.
+- `verification.log` with the verifier's explanation.
+- `verification.json` from the selected verifier.
+
+Previous runs and other role directories are retained. `clear-logs` still only
+clears server/client root logs. Configuration and test arguments are validated
+before the test process starts. Managed mission/profile/mod arguments and
+connection/native-autotest flags cannot be overridden by terminal arguments.
+
+Unlike server/client startup, autotest waits and returns the verified outcome:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The selected verifier accepts the completed run |
+| 1 | Completed test/proof assertions failed |
+| 2 | Configuration, timeout, compilation, crash, incomplete run, or verification error |
+
+The deadline applies to the process started by this invocation. Timeout or
+interruption cleanup targets that child only. Diagnostic exit -1 appears as 127
+in this Git Bash installation (or 255 in shell fixtures); normalization alone
+cannot pass a run. The verifiers additionally require current test evidence,
+normal RPT termination, and no unexpected script errors or crash artifacts.
+Accepted vanilla debug-profile and single bunker-manager leak diagnostics remain
+recorded in the report and raw logs.
+
+`AUTOTEST_VERIFY` is a Python script invoked with the run directory and
+`--process-exit=<normalized status>`. It returns 0, 1, or 2. Use
+`lib/verify_tests.py` for registered mod scenarios and `lib/verify_lifecycle.py`
+for the framework's four-scenario self-test. They share baseline engine-log
+inspection in `lib/engine_logs.py`. The generic verifier checks registrations,
+assertions, cleanup, completion/destruction ordering, and final counts. A normal
+failed assertion allows later scenarios to run; cleanup/run errors stop the queue
+and reject the run. Missing tests or zero assertions cannot pass.
+
+The Item Blacklist profile adds its packed folder to `LOCAL_MODS`; the framework
+is in `AUTOTEST_MODS`. Its three scenario registrations belong to the mod's
+`tests` addon. The same pattern allows additional mods to contribute tests just
+by loading their packed test addons. Existing IAT_ScenarioCase suites require
+explicit migration to vanilla TestFramework subclasses.
+
+To pack the framework and its self-tests in RAG, select:
+
+| Setting | Value relative to repository root |
+| --- | --- |
+| Source | `dayz-test-harness` |
+| Addons | `framework`, `tests` |
+| Output | `Z:/DayZ/Modding_Packed/@IAT_TestHarness` |
+
+Build profiles and staging remain with RAG; no build helper or generated output
+is kept inside dayz-test-harness. Pack the Item Blacklist `scripts` and `tests`
+addons separately from `iat_item_blacklist` to
+`Z:/DayZ/Modding_Packed/@IAT_ItemBlacklist`. The harness self-test addon is optional
+for normal mod runs. See [the mod's test guide](../iat_item_blacklist/tests/README.md).
+Verification is launcher tooling under `lib/`. There is one game-launch path:
+`dayz.sh`. No PBO or
+runtime source belongs inside the launcher folder.
 
 ## Settings
 
@@ -40,6 +146,7 @@ Every profile directory contains exactly one maintained `profile.conf`:
 ```text
 profiles/treemods/
   profile.conf
+  autotest/      # timestamped test runs, when configured
   server/        # generated/private server settings and logs
   client/        # generated/private client settings and logs
 ```
@@ -156,18 +263,45 @@ to the corresponding `.cfg`, set any private passwords, and update mission paths
 
 ## Verification
 
+The Item Blacklist profile passed three registered scenarios and all 51
+assertions on November 10, 2026, on DayZDiag 1.30.164.289, returning 0. Its report
+is `profiles/item-blacklist/autotest/20261110T185543Z.cr2EUP/verification.json`.
+The failure-control run at
+`profiles/item-blacklist/autotest/20261110T185418Z.WPvZt2/verification.json`
+returned 1: its deliberately failed first scenario cleaned up, then all three
+mod scenarios passed. File fixtures were removed before entity destruction.
+Dedicated-server inventory deletion is outside this local configuration-test
+coverage.
+
+On November 10, 2026, `dayz.sh autotest profiles/lifecycle-proof` passed all
+37 assertions across four scenarios on DayZDiag 1.30.164.289 and returned 0.
+The latest verified run is
+`profiles/lifecycle-proof/autotest/20261110T185704Z.mfBo7G/verification.json`,
+after adding the shared mod registry and runner. Earlier integration and
+separated-addon runs are also retained.
+Raw shell exit 127 was normalized to -1, with complete test evidence and normal
+RPT termination independently verified. The first run's exit-mapping rejection
+remains recorded in its own directory.
+
+All 43 launcher/verifier checks pass. They cover profile-relative paths, test-only mod
+ordering, retained evidence, waiting, native Windows exit normalization,
+deadlines, verification failures, rejection of exit-zero runs without tests,
+registered-case evidence, assertion failures, and lifecycle ordering.
+
 Run the disposable filesystem/substitute-executable checks with Python 3:
 
 ```bash
 python -m unittest discover -s dayz-launch/tests -v
 ```
 
-Run that command from the repository root. Python is used only for development
-tests; the launcher itself needs Bash and the utilities bundled with Git Bash.
+Run that command from the repository root. Python is used for development tests
+and autotest verification. Server/client startup needs Bash and the utilities
+bundled with Git Bash.
 If necessary, set `DAYZ_BASH` to the real Git Bash executable for tests. No JSON
 parser or third-party Python packages are required.
 
 All three server/client pairs connected in the engine. The WesternZ server
 crashed during manual shutdown on two verification attempts, including one
 after player logout completed; its shutdown is not verified clean. Vanilla
-and TreeMods terminated successfully. The launcher itself does not stop games.
+and TreeMods terminated successfully. Server/client commands leave game lifetime
+under your control; autotest can stop only its own child on timeout/interruption.
